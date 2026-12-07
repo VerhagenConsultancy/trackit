@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-unknown-linux-musl
+  DEV_VERSION: 9.9.9
+  # Versions are counted from the first commit, which is this version.
+  ROOT_COMMIT: 327ba2116119e65e39a23332c26c44fbb182f502
+  ROOT_VERSION: 0.1.0
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install conventional_commits_next_version
+        env:
+          TOOL_VERSION: v7.1.0
+        run: |
+          wget -O - "https://github.com/DeveloperC286/conventional_commits_next_version/releases/download/${TOOL_VERSION}/x86_64-unknown-linux-musl.tar.gz" \
+            | sudo tar xz --directory /usr/local/bin
+
+      # A push to main releases the version its history since the first
+      # commit adds up to, unless that version is released already.
+      # Everything else is a development build.
+      - name: Determine the version
+        id: version
+        run: |
+          version="$DEV_VERSION"
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "$(git rev-list --count "$ROOT_COMMIT..HEAD")" -eq 0 ]; then
+              next="$ROOT_VERSION"
+            else
+              next="$(conventional_commits_next_version --calculation-mode Consecutive --from-version "$ROOT_VERSION" "$ROOT_COMMIT")"
+            fi
+            if ! git rev-parse --quiet --verify "refs/tags/v$next" > /dev/null; then
+              version="$next"
+              release=true
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Version $version (release: $release)" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, x86_64-unknown-linux-musl
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-leptos@0.3.11
+
+      - name: Set the version
+        run: sed -i "0,/^version = \"$DEV_VERSION\"/s//version = \"$VERSION\"/" Cargo.toml
+
+      - name: Clippy
+        run: |
+          cargo clippy --features ssr --all-targets -- -D warnings
+          cargo clippy --lib --features hydrate --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Test
+        run: cargo test --features ssr
+
+      # The server embeds the client bundle when it compiles, so the bundle
+      # is built first.
+      - name: Build the client bundle
+        run: cargo leptos build --release --frontend-only
+
+      - name: Build the static binary
+        env:
+          LEPTOS_BIN_TARGET_TRIPLE: ${{ env.TARGET }}
+        run: cargo leptos build --release --server-only
+
+      - name: Check the binary
+        run: |
+          binary="target/$TARGET/release/trackit"
+          file "$binary" | grep --quiet 'static'
+          test "$("$binary" --version)" = "trackit $VERSION"
+          "$binary" build examples --out "$RUNNER_TEMP/site"
+          for file in app.js app.wasm app.css; do
+            test -s "$RUNNER_TEMP/site/pkg/$file"
+          done
+
+      - name: Package
+        run: |
+          mkdir dist
+          strip -o "dist/trackit-$TARGET" "target/$TARGET/release/trackit"
+          cd dist
+          sha256sum "trackit-$TARGET" > "trackit-$TARGET.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trackit-${{ env.TARGET }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trackit-${{ env.TARGET }}
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes
