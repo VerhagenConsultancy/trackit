@@ -1,0 +1,68 @@
+[package]
+name = "trackit"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "trackit"
+path = "src/main.rs"
+
+[dependencies]
+leptos = { version = "0.8", features = ["islands"] }
+leptos_meta = "0.8"
+leptos-chartistry = "0.2"
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+wasm-bindgen = { version = "0.2", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
+anyhow = { version = "1", optional = true }
+any_spawner = { version = "0.3", features = ["tokio"], optional = true }
+axum = { version = "0.8", optional = true }
+clap = { version = "4", features = ["derive"], optional = true }
+futures-util = { version = "0.3", optional = true }
+leptos_axum = { version = "0.8", optional = true }
+notify = { version = "8", optional = true }
+notify-debouncer-full = { version = "0.7", optional = true }
+percent-encoding = { version = "2", optional = true }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"], optional = true }
+rust-embed = { version = "8", optional = true }
+serde-saphyr = { version = "1", optional = true }
+tokio = { version = "1", features = ["fs", "rt-multi-thread", "macros", "sync", "signal"], optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+default = []
+hydrate = ["leptos/hydrate", "dep:wasm-bindgen", "dep:console_error_panic_hook"]
+ssr = [
+  "leptos/ssr", "leptos_meta/ssr", "leptos-chartistry/ssr",
+  "dep:anyhow", "dep:any_spawner", "dep:axum", "dep:clap", "dep:futures-util", "dep:leptos_axum",
+  "dep:notify",
+  "dep:notify-debouncer-full", "dep:percent-encoding", "dep:pulldown-cmark",
+  "dep:rust-embed", "dep:serde-saphyr", "dep:tokio", "dep:tower",
+]
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[package.metadata.leptos]
+output-name = "app"
+site-root = "site"
+site-pkg-dir = "pkg"
+style-file = "style/main.css"
+site-addr = "127.0.0.1:3000"
+reload-port = 3001
+bin-features = ["ssr"]
+bin-default-features = false
+lib-features = ["hydrate"]
+lib-default-features = false
+lib-profile-release = "wasm-release"

@@ -1,0 +1,23 @@
+commands:
+  serve: Serve an example project
+
+watch:
+- src
+- style
+
+serve:
+- build
+- run
+
+build:
+- command-line-command
+
+run:
+- command-line-command
+
+command-line-command:
+  build:
+    command-line: [cargo, leptos, build]
+
+  run:
+    command-line: [target/debug/trackit, serve, /home/bart/workspace/sleeptank/project-management]
